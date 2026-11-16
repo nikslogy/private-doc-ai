@@ -1,7 +1,15 @@
 package com.privateassistant.app.ui
 
 import android.text.format.Formatter
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +57,7 @@ internal fun DocumentEvidenceScreen(
     document: VaultDocument,
     onBack: () -> Unit,
     onRetry: () -> Unit,
+    onPreviewPage: (Int) -> Unit,
     onRead: () -> Unit,
     onOcr: (OcrScript) -> Unit,
     onCancelRead: () -> Unit,
@@ -72,8 +81,34 @@ internal fun DocumentEvidenceScreen(
                 TextButton(onClick = onBack) { Text(stringResource(R.string.back_to_documents)) }
                 Text(document.displayName, style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold)
-                Text(stringResource(R.string.evidence_view_description), style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (document.mimeType != "text/plain") {
+                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()) {
+                        val preview = state.preview
+                        if (preview != null) {
+                            Image(bitmap = preview.asImageBitmap(), contentDescription = stringResource(R.string.preview_description),
+                                contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                                if (state.previewLoading) CircularProgressIndicator()
+                                else Text(stringResource(R.string.preview_unavailable), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    if (document.pageCount > 1) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { onPreviewPage(state.previewPage - 1) },
+                                enabled = state.previewPage > 1 && !state.previewLoading) { Text(stringResource(R.string.preview_previous)) }
+                            Text(stringResource(R.string.preview_page_of, state.previewPage, document.pageCount),
+                                style = MaterialTheme.typography.labelLarge)
+                            TextButton(onClick = { onPreviewPage(state.previewPage + 1) },
+                                enabled = state.previewPage < document.pageCount && !state.previewLoading) {
+                                Text(stringResource(R.string.preview_next))
+                            }
+                        }
+                    }
+                }
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         DetailLine(R.string.detail_type, fileType(document.mimeType))
@@ -101,7 +136,7 @@ internal fun DocumentEvidenceScreen(
                         }
                     }
                     if (supportsOcr && state.ocrAvailable) {
-                        Text(stringResource(R.string.ocr_language_prompt), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.ocr_reread_prompt), style = MaterialTheme.typography.titleSmall)
                         FilledTonalButton(onClick = { onOcr(OcrScript.LATIN) }, enabled = !state.busy,
                             modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.read_ocr_english))
@@ -112,17 +147,6 @@ internal fun DocumentEvidenceScreen(
                         }
                     }
                 }
-                if (supportsNativeText) {
-                    Text(stringResource(R.string.native_text_description), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (supportsOcr) {
-                    Text(stringResource(if (state.ocrAvailable) R.string.ocr_description else R.string.ocr_unavailable),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(stringResource(R.string.ocr_accuracy_note), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FilledTonalButton(onClick = onExport, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
                     AppIcon(R.drawable.ic_export, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))

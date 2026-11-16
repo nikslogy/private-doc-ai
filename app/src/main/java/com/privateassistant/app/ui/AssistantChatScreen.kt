@@ -92,7 +92,6 @@ internal class AssistantCallbacks(
 /** Chat text stays in the unlocked controller; this screen saves no private state. */
 @Composable
 internal fun AssistantChatScreen(state: AssistantChatUiState, callbacks: AssistantCallbacks) {
-    var choosingSource by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val selected = state.selectedDocument
     val canSend = !state.busy && state.draft.isNotBlank() && state.draft.length <= MAX_DRAFT_UTF16
@@ -106,25 +105,19 @@ internal fun AssistantChatScreen(state: AssistantChatUiState, callbacks: Assista
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.weight(1f).clickable(enabled = !state.busy) { choosingSource = true }) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AppIcon(if (selected != null) R.drawable.ic_file else if (state.allDocuments) R.drawable.ic_documents
-                        else R.drawable.ic_sparkle, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(when {
-                        selected != null -> stringResource(R.string.assistant_scope_document, selected.displayName)
-                        state.allDocuments -> stringResource(R.string.assistant_scope_documents)
-                        else -> stringResource(R.string.assistant_scope_general)
-                    }, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f))
-                    AppIcon(R.drawable.ic_chevron, null, Modifier.size(16.dp))
+        if (selected != null || state.messages.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selected != null) {
+                    AssistChip(onClick = { callbacks.onSelectAllDocuments() }, enabled = !state.busy,
+                        label = { Text(stringResource(R.string.assistant_about_document, selected.displayName),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = { AppIcon(R.drawable.ic_close, R.string.assistant_stop_about, Modifier.size(16.dp)) },
+                        modifier = Modifier.weight(1f, fill = false))
                 }
-            }
-            IconButton(onClick = callbacks.onClear, enabled = state.messages.isNotEmpty() || state.draft.isNotEmpty()) {
-                AppIcon(R.drawable.ic_delete, R.string.chat_clear, Modifier.size(22.dp))
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = callbacks.onClear, enabled = state.messages.isNotEmpty() || state.draft.isNotEmpty()) {
+                    AppIcon(R.drawable.ic_delete, R.string.chat_clear, Modifier.size(22.dp))
+                }
             }
         }
 
@@ -180,29 +173,6 @@ internal fun AssistantChatScreen(state: AssistantChatUiState, callbacks: Assista
         }
     }
 
-    if (choosingSource) AlertDialog(
-        onDismissRequest = { choosingSource = false },
-        title = { Text(stringResource(R.string.chat_choose_source)) },
-        text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.chat_source_change_note), style = MaterialTheme.typography.bodySmall)
-                SourceRow(R.drawable.ic_documents, stringResource(R.string.chat_all_documents_mode), state.allDocuments,
-                    enabled = state.documents.isNotEmpty()) { choosingSource = false; callbacks.onSelectAllDocuments() }
-                SourceRow(R.drawable.ic_sparkle, stringResource(R.string.chat_general_mode), !state.allDocuments && selected == null) {
-                    choosingSource = false; callbacks.onSelectDocument(null)
-                }
-                if (state.documents.isEmpty()) Text(stringResource(R.string.chat_no_documents), style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                state.documents.forEach { document ->
-                    SourceRow(documentVisual(document.mimeType).first, document.displayName, selected?.id == document.id) {
-                        choosingSource = false; callbacks.onSelectDocument(document)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { choosingSource = false }) { Text(stringResource(R.string.chat_done)) } },
-    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -233,18 +203,6 @@ private fun WelcomePanel(state: AssistantChatUiState, onDraft: (String) -> Unit)
         }
         Text(stringResource(R.string.chat_session_note), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun SourceRow(icon: Int, label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(icon), null, Modifier.size(20.dp),
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(12.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 

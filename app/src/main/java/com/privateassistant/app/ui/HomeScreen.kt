@@ -123,6 +123,13 @@ internal fun HomeScreen(state: VaultUiState, actions: HomeActions) {
             if (state.searchFailed) Text(stringResource(R.string.search_failed), color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall)
         }
+        if (state.autoReadRemaining > 0) item(key = "auto-read") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(pluralStringResource(R.plurals.auto_read_progress, state.autoReadRemaining, state.autoReadRemaining),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (openFolder == null && !searching) {
             item(key = "actions") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

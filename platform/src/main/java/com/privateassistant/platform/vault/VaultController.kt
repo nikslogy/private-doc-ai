@@ -1,6 +1,7 @@
 package com.privateassistant.platform.vault
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.system.Os
 import androidx.room.Room
@@ -548,6 +549,40 @@ class VaultController(context: Context) {
             readOriginal(active, document)
         }
     }
+
+    /**
+     * Renders one page of a pinned revision into memory for on-screen preview only. The bitmap is
+     * never written to disk; the caller keeps it in unlocked UI memory and drops it on lock.
+     */
+    suspend fun renderPreview(documentId: String, expectedRevisionId: String, pageNumber: Int, longestEdge: Int): Bitmap? =
+        withContext(Dispatchers.IO) {
+            val (mime, bytes) = operations.withLock {
+                val active = requireSession()
+                val document = active.database.documents().find(validId(documentId)) ?: throw VaultSourceUnavailableException()
+                if (document.revisionId != validId(expectedRevisionId)) throw VaultSourceUnavailableException()
+                if (document.mimeType == "text/plain") return@withContext null
+                document.mimeType to readOriginal(active, document)
+            }
+            try {
+                val parser = MemoryDocumentParser()
+                val edge = longestEdge.coerceIn(256, 2048)
+                if (mime == "application/pdf") {
+                    parser.withRenderedPdfPage(bytes, pageNumber, edge) { it.copy(Bitmap.Config.ARGB_8888, false) }
+                } else {
+                    parser.withDecodedImage(bytes, mime) { bitmap, _ ->
+                        val scale = minOf(1f, edge.toFloat() / maxOf(bitmap.width, bitmap.height))
+                        Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).toInt()),
+                            maxOf(1, (bitmap.height * scale).toInt()), true).let {
+                            if (it === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, false) else it
+                        }
+                    }
+                }
+            } catch (failure: DocumentParseException) {
+                throw VaultIndexException(failure)
+            } finally {
+                bytes.fill(0)
+            }
+        }
 
     private fun folderName(name: String): String {
         val clean = name.filterNot { it.isISOControl() || it == '/' || it == '\\' }.trim().take(MAX_FOLDER_NAME)

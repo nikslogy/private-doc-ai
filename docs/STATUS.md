@@ -1,6 +1,45 @@
 # Development status
 
-## Checkpoint 14 — folders, home redesign, ID lookup and local file tools (code 10)
+## Checkpoint 15 — single chat, automatic text reading, preview (code 11 source)
+
+User feedback on code 10: OCR was manual, chat forced a source choice, the composer
+jumped when the keyboard opened, the model screen was wordy, and previews, camera
+scanning, lock options and newer models were missing. This checkpoint (0.6.1-dev /
+code 11) addresses the first group:
+
+- **Automatic reading**: after import and at unlock, scans marked "needs OCR" are
+  read in the background one at a time (English model), once per session, with a
+  small progress line on Home. Lock cancels it. Hindi/Marathi re-reading stays a
+  manual choice on the document. The vault operation lock is held per document, so
+  other vault actions can wait while a large scan is being read.
+- **Single chat**: the source picker is gone. The assistant always works from the
+  user's documents and falls back to general chat; "Ask about this" shows a
+  dismissible chip instead of a mode.
+- **Keyboard**: adjustResize plus consumed scaffold insets keep the composer on
+  top of the keyboard instead of above the navigation bar.
+- **Preview**: the document screen renders images and PDF pages in memory
+  (previous/next page). Nothing is cached on disk.
+- **Model screen**: explanatory paragraphs removed; licence step kept.
+
+Actual results (16 November 2026): local unmodified `scripts/check-host.sh` PASS
+(Python checks, core/platform JVM, lint, instrumentation compilation, dependency
+gate, both assemblies, verify-artifact). **Not run**: Android emulator/phone for
+these changes; the keyboard fix and auto-read timing in particular need a phone.
+
+Model research (not yet integrated): Hugging Face lists Qwen3.5-0.8B
+(`Qwen3.5-0.8B_int8.litertlm`, 964,657,152 bytes, SHA-256 d6702088…f694a4,
+Apache-2.0) and Gemma 4 E2B (`gemma-4-E2B-it.litertlm`, 2,588,147,712 bytes,
+SHA-256 18193810…a63c, Apache-2.0). LiteRT-LM is at 0.19.1; this app pins 0.16.0
+with a reviewed memory profile for one model only. Adding either model requires a
+runtime upgrade, native-library re-inventory and an actual load/generation probe
+before it is offered; no catalogue entry was added without that evidence.
+
+Open from this feedback: in-app model download and multi-model switching
+(connected flavour only), camera capture with crop/rotate, optional no-lock mode
+and lock choices (changes the Keystore-wrapped key design in CRYPTO_DESIGN), and
+the model upgrade above.
+
+## Historical checkpoint 14 — folders, home redesign, ID lookup and local file tools (code 10)
 
 Development update toward the product vision (a private document scanner/vault
 whose assistant can find, convert and resize the user's own files). Version

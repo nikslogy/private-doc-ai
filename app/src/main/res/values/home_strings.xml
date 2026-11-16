@@ -125,4 +125,16 @@
     <string name="tool_no_photo">I need a photo (JPG or PNG) for that. Import a clear, front-facing photo first.</string>
     <string name="tool_no_compatible">That works with PDFs and images (JPG/PNG). Import one first.</string>
     <string name="tool_need_size">Tell me the size you need, for example “under 200 KB”.</string>
+    <string name="preview_description">Document preview</string>
+    <string name="preview_unavailable">Preview unavailable</string>
+    <string name="preview_previous">Previous</string>
+    <string name="preview_next">Next</string>
+    <string name="preview_page_of">Page %1$d of %2$d</string>
+    <string name="ocr_reread_prompt">Text is read automatically. Read again in:</string>
+    <plurals name="auto_read_progress">
+        <item quantity="one">Reading text from %d scan…</item>
+        <item quantity="other">Reading text from %d scans…</item>
+    </plurals>
+    <string name="assistant_about_document">About: %1$s</string>
+    <string name="assistant_stop_about">Ask about all documents</string>
 </resources>

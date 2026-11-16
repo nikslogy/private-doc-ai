@@ -1,6 +1,7 @@
 package com.privateassistant.app.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract
@@ -79,6 +80,12 @@ data class VaultUiState(
     val factsFailed: Boolean = false,
     val modelManagerOpen: Boolean = false,
     val indexing: Boolean = false,
+    /** Documents still waiting for automatic background text reading. */
+    val autoReadRemaining: Int = 0,
+    /** In-memory page image of the open document; never persisted. */
+    val preview: Bitmap? = null,
+    val previewPage: Int = 1,
+    val previewLoading: Boolean = false,
     val ocrAvailable: Boolean = false,
     val page: AppPage = AppPage.DOCUMENTS,
     @StringRes val message: Int? = null,
@@ -112,6 +119,10 @@ class VaultUiModel(
     private var pendingImports: List<Uri> = emptyList()
     private var pendingImportFolder: String? = null
     private var pendingExport: VaultDocument? = null
+    private var autoReadJob: Job? = null
+    private val autoReadAttempted = HashSet<String>()
+    private var previewJob: Job? = null
+    private var previewGeneration = 0L
 
     fun beginAuthentication(): Boolean {
         if (mutableState.value.busy || mutableState.value.authenticating) return false
@@ -143,6 +154,7 @@ class VaultUiModel(
             // The assistant answers from the user's documents by default once any exist.
             if (documents.isNotEmpty()) assistant.selectAllDocuments()
             if (pendingImports.isNotEmpty()) importPending(expectedSession)
+            startAutoRead()
         }
     }
 
@@ -162,6 +174,10 @@ class VaultUiModel(
         factsJob?.cancel()
         factsJob = null
         pendingExport = null
+        autoReadJob?.cancel(); autoReadJob = null
+        autoReadAttempted.clear()
+        previewGeneration++
+        previewJob?.cancel(); previewJob = null
         // SAF URIs may be retained briefly for an import requested before the background timeout.
         // No document contents or metadata are retained in the locked UI.
         // Clear metadata/evidence before a database close can wait for an in-flight native call.
@@ -224,6 +240,75 @@ class VaultUiModel(
         ) }
         if (wasEmpty && documents.isNotEmpty() && !assistant.state.value.allDocuments &&
             assistant.state.value.selectedDocument == null) assistant.selectAllDocuments()
+        startAutoRead()
+    }
+
+    /**
+     * Reads text from scans automatically, one document at a time, after import/unlock. Each
+     * document is attempted once per session; failures stay visible and can be retried by hand.
+     * Runs only while unlocked and is cancelled by lock. Nothing leaves the device.
+     */
+    private fun startAutoRead() {
+        if (!ocrAvailable || autoReadJob?.isActive == true || !mutableState.value.unlocked) return
+        val expectedSession = session
+        autoReadJob = scope.launch {
+            try {
+                while (true) {
+                    val pending = mutableState.value.documents.filter {
+                        it.indexState == VaultIndexState.NEEDS_OCR && it.id !in autoReadAttempted &&
+                            it.mimeType in setOf("application/pdf", "image/jpeg", "image/png")
+                    }
+                    if (session != expectedSession) return@launch
+                    mutableState.update { it.copy(autoReadRemaining = pending.size) }
+                    val document = pending.firstOrNull() ?: return@launch
+                    autoReadAttempted += document.id
+                    try {
+                        vault.indexDocument(document.id, OcrScript.LATIN)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: VaultLockedException) {
+                        throw failure
+                    } catch (_: Exception) {
+                        // The document keeps its original and shows its failed/partial status.
+                    }
+                    requireSession(expectedSession)
+                    assistant.documentTextAdded(document.id)
+                    val documents = vault.documents()
+                    publish(expectedSession) { state -> state.copy(documents = documents,
+                        selectedDocument = state.selectedDocument?.let { open -> documents.firstOrNull { it.id == open.id } ?: open }) }
+                    mutableState.value.selectedDocument?.takeIf { it.id == document.id }?.let { loadEvidence(it) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Lock or session change: the next unlock starts again.
+            } finally {
+                if (session == expectedSession) mutableState.update { it.copy(autoReadRemaining = 0) }
+            }
+        }
+    }
+
+    fun showPreviewPage(pageNumber: Int) {
+        val document = mutableState.value.selectedDocument ?: return
+        if (!isCurrentDocument(document) || document.mimeType == "text/plain") return
+        val page = pageNumber.coerceIn(1, maxOf(1, document.pageCount))
+        val generation = ++previewGeneration
+        val expectedSession = session
+        previewJob?.cancel()
+        mutableState.update { it.copy(previewPage = page, previewLoading = true) }
+        previewJob = scope.launch {
+            val bitmap = try {
+                vault.renderPreview(document.id, document.revisionId, page, PREVIEW_EDGE)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (session == expectedSession && generation == previewGeneration &&
+                mutableState.value.selectedDocument?.id == document.id) {
+                mutableState.update { it.copy(preview = bitmap, previewLoading = false) }
+            }
+        }
     }
 
     fun prepareExport(document: VaultDocument): Boolean {
@@ -446,16 +531,20 @@ class VaultUiModel(
     fun openDocument(document: VaultDocument, pageNumber: Int? = null) {
         if (!isCurrentDocument(document) || mutableState.value.busy) return
         mutableState.update { it.copy(selectedDocument = document, selectedPage = pageNumber,
-            evidence = null, evidenceFailed = false) }
+            evidence = null, evidenceFailed = false, preview = null) }
         loadEvidence(document)
+        showPreviewPage(pageNumber ?: 1)
     }
 
     fun closeDocument() {
         evidenceGeneration++
         evidenceJob?.cancel()
         evidenceJob = null
+        previewGeneration++
+        previewJob?.cancel(); previewJob = null
         mutableState.update { it.copy(selectedDocument = null, selectedPage = null,
-            evidence = null, evidenceLoading = false, evidenceFailed = false) }
+            evidence = null, evidenceLoading = false, evidenceFailed = false,
+            preview = null, previewLoading = false, previewPage = 1) }
     }
 
     /** Only a direct source-picker action sets the source; import order never chooses a policy. */
@@ -726,6 +815,7 @@ class VaultUiModel(
     companion object {
         private const val MAX_QUERY_CHARS = 256
         private const val SEARCH_DEBOUNCE_MILLIS = 250L
+        private const val PREVIEW_EDGE = 1400
     }
 }
 

@@ -162,6 +162,11 @@ class AssistantChatUiModel internal constructor(
         mutableState.update { it.copy(selectedDocument = null, message = R.string.chat_source_changed) }
     }
 
+    /** New text was read for a document that had none; cached identifier kinds are stale, citations are not. */
+    fun documentTextAdded(documentId: String) {
+        identifierIndex.keys.removeAll { it.first == documentId }
+    }
+
     fun setDraft(text: String) {
         if (!unlocked || mutableState.value.busy) return
         var end = minOf(text.length, LocalChatPrompt.MAX_QUESTION_UTF16)

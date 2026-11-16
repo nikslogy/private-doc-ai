@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -139,13 +140,17 @@ fun PrivateAssistantApp(
             },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            // Consuming the scaffold insets lets imePadding add only the keyboard's extra height,
+            // so the composer sits on the keyboard instead of jumping above the navigation bar.
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.widthIn(max = if (state.unlocked) 840.dp else 480.dp).fillMaxSize()) {
                     if (!state.unlocked) LockedScreen(state, onUnlock, onDeviceSecurity)
                     else when (state.page) {
                         AppPage.DOCUMENTS -> state.selectedDocument?.let { document ->
                             DocumentEvidenceScreen(state, document, onBack = model::closeDocument,
                                 onRetry = { model.openDocument(document, state.selectedPage) },
+                                onPreviewPage = model::showPreviewPage,
                                 onRead = { model.readDocument(document) }, onCancelRead = model::cancelReading,
                                 onOcr = { script -> model.readDocument(document, script) },
                                 onExport = { model.closeDocument(); onExport(document) },

@@ -60,18 +60,6 @@ internal fun ModelManagerScreen(
             TextButton(onClick = onBack) { Text(stringResource(R.string.models_back)) }
             Text(stringResource(R.string.models_title), style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.models_description), style = MaterialTheme.typography.bodyMedium)
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.models_experimental_title),
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(stringResource(R.string.models_experimental_body), style = MaterialTheme.typography.bodyMedium)
-                    Text(stringResource(R.string.models_download_note), style = MaterialTheme.typography.bodySmall)
-                }
-            }
         }
         state.message?.let { message -> item {
             Text(stringResource(message), style = MaterialTheme.typography.bodyMedium)
@@ -87,8 +75,6 @@ internal fun ModelManagerScreen(
                         Formatter.formatShortFileSize(context, memory.availableBytes),
                         Formatter.formatShortFileSize(context, memory.minimumAvailableBytes)),
                         style = MaterialTheme.typography.bodyMedium)
-                    Text(stringResource(R.string.models_memory_profile_note),
-                        style = MaterialTheme.typography.bodySmall)
                 }
             }
         } }
@@ -206,7 +192,6 @@ private fun ModelEntryCard(
             if (model.recommended) {
                 Text(stringResource(R.string.models_small_recommended),
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Text(stringResource(R.string.models_small_note), style = MaterialTheme.typography.bodySmall)
             }
             if (model.olderRuntime) {
                 Text(stringResource(R.string.models_older_runtime), style = MaterialTheme.typography.bodySmall)
@@ -215,8 +200,6 @@ private fun ModelEntryCard(
             }
             Text(stringResource(if (model.installed) R.string.models_installed else R.string.models_not_installed),
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            if (model.experimental) Text(stringResource(R.string.models_experimental_label),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (model.invalid) Text(stringResource(R.string.models_invalid), color = MaterialTheme.colorScheme.error)
             if (!model.installed && !model.invalid) {
                 TextButton(onClick = onDownload, enabled = enabled && model.diagnosticAvailable) {
@@ -230,7 +213,6 @@ private fun ModelEntryCard(
                 FilledTonalButton(onClick = onDiagnostic, enabled = enabled && model.diagnosticAvailable, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.models_test))
                 }
-                Text(stringResource(R.string.models_test_description), style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = onRemove, enabled = enabled) {
                     Text(stringResource(R.string.models_remove), color = MaterialTheme.colorScheme.error)
