@@ -3,6 +3,8 @@ package com.privateassistant.platform.vault
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,6 +17,8 @@ import com.privateassistant.core.RevisionText
 import com.privateassistant.core.facts.FieldKey
 import com.privateassistant.core.facts.FieldResolution
 import com.privateassistant.core.facts.LabelledFieldExtractor
+import com.privateassistant.platform.scanner.ScanPage
+import com.privateassistant.platform.scanner.ScanProcessor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -165,11 +169,48 @@ class VaultLifecycleInstrumentedTest {
             controller.unlock()
             assertEquals(original, controller.documents().single())
 
+            // Exercise the same memory-only camera -> PDF -> vault path as an explicit save.
+            val folder = controller.createFolder("PRIVATE_SCAN_FOLDER_CANARY")
+            val frame = Bitmap.createBitmap(128, 96, Bitmap.Config.ARGB_8888)
+            val jpeg = try {
+                frame.eraseColor(Color.WHITE)
+                val sink = ByteArrayOutputStream()
+                check(frame.compress(Bitmap.CompressFormat.JPEG, 95, sink))
+                sink.toByteArray()
+            } finally { frame.recycle() }
+            val pdf = ScanProcessor.createPdf(listOf(ScanPage(jpeg), ScanPage(jpeg, quarterTurns = 1)))
+            jpeg.fill(0)
+            try {
+                val scan = controller.storeScan(pdf, "PRIVATE_SCAN_CANARY.pdf", folder.id)
+                assertEquals(folder.id, scan.folderId)
+                assertEquals(null, scan.parentDocumentId)
+                assertEquals(2, scan.pageCount)
+                assertEquals(VaultIndexState.NEEDS_OCR, scan.indexState)
+                assertEquals(scan.id, controller.storeScan(pdf, "Duplicate.pdf", null).id)
+                val restored = controller.readOriginal(scan.id, scan.revisionId)
+                try { assertArrayEquals(pdf, restored) } finally { restored.fill(0) }
+                val encrypted = File(vaultDirectory, "objects/${scan.revisionId}.blob")
+                val altered = encrypted.readBytes()
+                assertFalse(altered.toString(Charsets.ISO_8859_1).contains("%PDF-1.4"))
+                altered[altered.lastIndex] = (altered.last().toInt() xor 1).toByte()
+                encrypted.writeBytes(altered)
+                try {
+                    controller.indexDocument(scan.id)
+                    fail("Tampered scan must fail authentication before indexing")
+                } catch (_: VaultIntegrityException) {
+                    assertArrayEquals(altered, encrypted.readBytes())
+                }
+                controller.deleteDocument(scan.id)
+                controller.deleteFolder(folder.id)
+                assertArrayEquals(ciphertextBeforeFacts, originalFile.readBytes())
+            } finally { pdf.fill(0) }
+
             // Scan all app-private artifacts while open; no original or title canary belongs there.
             vaultDirectory.walkTopDown().filter(File::isFile).forEach { file ->
                 val bytes = file.readBytes().toString(Charsets.ISO_8859_1)
                 assertFalse("Original plaintext leaked to ${file.name}", "PRIVATE_VAULT_LIFECYCLE_CANARY" in bytes)
                 assertFalse("Metadata plaintext leaked to ${file.name}", "PRIVATE_TITLE_CANARY" in bytes)
+                assertFalse("Scan metadata leaked to ${file.name}", "PRIVATE_SCAN_" in bytes)
             }
             controller.deleteDocument(original.id)
             assertTrue(controller.documents().isEmpty())

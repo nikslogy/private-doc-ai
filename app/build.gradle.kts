@@ -17,8 +17,8 @@ android {
         applicationId = "com.privateassistant.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.6.1-dev"
+        versionCode = 12
+        versionName = "0.7.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     flavorDimensions += "network"
@@ -86,6 +86,9 @@ dependencies {
     implementation(libs.compose.preview)
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
     implementation(libs.core.ktx)
     implementation(libs.fragment.ktx)
     implementation(libs.biometric)

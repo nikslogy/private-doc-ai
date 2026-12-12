@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_CLASS = "com.privateassistant.app.AssistantChatLifecycleTest"
 EXPECTED_TESTS = {
+    "exactPrintedFieldsAcrossDocumentsSkipModelAndKeepBothSources",
     "selectedDocumentQuestionReturnsExactCitedPremium",
     "missingConflictingAndPartialFactsNeverInventAUniqueValue",
     "clearConversationRevokesInFlightSourceAndClearsPrivateDraft",
@@ -29,6 +30,9 @@ EXPECTED_TESTS = {
     "personalIdentifierLookupIsCitedAndNeedsNoModel",
     "toolRequestsRunOnlyAfterExplicitConfirmation",
     "clearingOrLockingDropsUnconfirmedToolProposals",
+    "unifiedChatRequiresEvidenceForPersonalQuestions",
+    "automaticOcrRevokesPendingEvidenceAndPreservesFocus",
+    "educationalQuestionDoesNotReadIdentifiersOrProposeTools",
 }
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 

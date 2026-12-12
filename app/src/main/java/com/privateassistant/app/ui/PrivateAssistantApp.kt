@@ -86,7 +86,7 @@ fun PrivateAssistantApp(
     val context = LocalContext.current
     BackHandler(enabled = state.unlocked && state.selectedDocument != null) { model.closeDocument() }
     BackHandler(enabled = state.unlocked && state.modelManagerOpen) { model.closeModels() }
-    BackHandler(enabled = state.unlocked && state.selectedDocument == null && state.openFolderId != null &&
+    BackHandler(enabled = state.unlocked && state.selectedDocument == null && !state.scannerOpen && state.openFolderId != null &&
         state.page == AppPage.DOCUMENTS) { model.openFolder(null) }
     LaunchedEffect(state.message, state.importCount) {
         val message = state.message?.let(context::getString)
@@ -99,7 +99,7 @@ fun PrivateAssistantApp(
     PrivateAssistantTheme {
         Scaffold(
             topBar = {
-                if (state.unlocked) TopAppBar(
+                if (state.unlocked && !state.scannerOpen) TopAppBar(
                     title = {
                         Column {
                             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge,
@@ -109,6 +109,11 @@ fun PrivateAssistantApp(
                         }
                     },
                     actions = {
+                        if (state.page == AppPage.ASSISTANT && !state.modelManagerOpen) {
+                            IconButton(onClick = model::openModels, enabled = !chatState.busy) {
+                                AppIcon(R.drawable.ic_sparkle, R.string.models_title)
+                            }
+                        }
                         IconButton(onClick = onLock) {
                             AppIcon(R.drawable.ic_lock, R.string.lock_vault)
                         }
@@ -117,7 +122,7 @@ fun PrivateAssistantApp(
                 )
             },
             bottomBar = {
-                if (state.unlocked) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                if (state.unlocked && !state.scannerOpen) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     AppPage.entries.forEach { page ->
                         val label = when (page) {
                             AppPage.DOCUMENTS -> R.string.tab_home
@@ -146,6 +151,8 @@ fun PrivateAssistantApp(
                 contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.widthIn(max = if (state.unlocked) 840.dp else 480.dp).fillMaxSize()) {
                     if (!state.unlocked) LockedScreen(state, onUnlock, onDeviceSecurity)
+                    else if (state.scannerOpen) ScannerScreen(saving = state.busy, onSave = model::saveScan,
+                        onClose = model::closeScanner, onLock = onLock)
                     else when (state.page) {
                         AppPage.DOCUMENTS -> state.selectedDocument?.let { document ->
                             DocumentEvidenceScreen(state, document, onBack = model::closeDocument,
@@ -157,6 +164,7 @@ fun PrivateAssistantApp(
                                 onDelete = { model.deleteDocument(document) })
                         } ?: HomeScreen(state, HomeActions(
                             onQuery = model::setQuery, onImport = onImport, onOpen = model::openDocument,
+                            onScan = model::openScanner,
                             onOpenFolder = model::openFolder, onCreateFolder = model::createFolder,
                             onRenameFolder = model::renameFolder, onDeleteFolder = model::deleteFolder,
                             onMove = model::moveDocument, onRename = model::renameDocument,
@@ -173,7 +181,6 @@ fun PrivateAssistantApp(
                             onSelectDocument = model.assistant::selectDocument,
                             onSelectAllDocuments = model.assistant::selectAllDocuments,
                             onViewSource = model::viewChatSource, onOpenModels = model::openModels,
-                            onRefreshModel = model.assistant::refreshModel,
                             onConfirmAction = model.assistant::confirmAction,
                             onCancelAction = model.assistant::cancelAction,
                             onChooseActionDocument = model.assistant::chooseActionDocument,

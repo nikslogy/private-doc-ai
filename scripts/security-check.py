@@ -38,6 +38,14 @@ def main() -> int:
             if permission.get(TOOLS + "node") == "remove":
                 continue
             name = permission.get(ANDROID + "name", "")
+            if name == "android.permission.CAMERA" and path == ROOT / "app/src/main/AndroidManifest.xml":
+                # Only the in-app scanner may opt in. Devices without a camera must retain import.
+                features = {node.get(ANDROID + "name"): node.get(ANDROID + "required")
+                            for node in root.findall("uses-feature")}
+                if any(features.get("android.hardware.camera" + suffix) != "false"
+                       for suffix in ("", ".autofocus", ".any")):
+                    fail(path, "scanner camera and autofocus must be optional")
+                continue
             if name in FORBIDDEN_PERMISSIONS:
                 fail(path, f"broad or unrelated permission {name}")
             if name == "android.permission.INTERNET" and not connected_overlay:

@@ -1,10 +1,10 @@
 <resources>
     <string name="chat_source_unavailable">That source is no longer available. Choose a document again.</string>
-    <string name="chat_source_changed">The document text changed. Choose it again to start a fresh chat.</string>
+    <string name="chat_source_changed">Your documents changed. Ask again to use the latest text.</string>
     <string name="chat_reply_cancelled">Reply cancelled. Native processing may take time to finish.</string>
-    <string name="chat_choose_document_notice">Choose a document or “Ask my documents” above so I can read its text and show source pages.</string>
+    <string name="chat_choose_document_notice">I need a source to answer that. Scan or import the document, then tap “Ask about this”.</string>
     <string name="chat_use_controls_notice">Chat cannot change or share files. Use the document controls; sharing and deletion need your direct confirmation.</string>
-    <string name="chat_document_incomplete">Some source text is missing or incomplete. Open the document and read its text or run OCR, then choose it again.</string>
+    <string name="chat_document_incomplete">I need more readable text to answer that. Wait for text reading to finish or check the document in Details &amp; text.</string>
     <string name="chat_document_summary_conflicts">Partial summary of printed facts. Conflicting values are present; review the source pages.</string>
     <string name="chat_document_summary_partial">Partial summary of printed facts; this does not cover the whole document.</string>
     <string name="chat_document_summary_title">Summary of supported printed facts, with source pages:</string>
@@ -27,4 +27,5 @@
     <string name="chat_passages_memory">The local model could not start with the memory available. Here are relevant source excerpts.</string>
     <string name="chat_passages_generation_failed">The local model could not complete this answer. Here are relevant source excerpts.</string>
     <string name="chat_passages_partial">Only part of the source text was read or included. A missing answer here does not prove it is absent from your documents.</string>
+    <string name="chat_printed_matches">Here’s what I found in the document text.</string>
 </resources>

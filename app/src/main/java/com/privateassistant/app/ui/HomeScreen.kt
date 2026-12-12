@@ -61,6 +61,7 @@ import com.privateassistant.platform.vault.VaultFolder
 internal class HomeActions(
     val onQuery: (String) -> Unit,
     val onImport: () -> Unit,
+    val onScan: () -> Unit,
     val onOpen: (VaultDocument, Int?) -> Unit,
     val onOpenFolder: (VaultFolder?) -> Unit,
     val onCreateFolder: (String, VaultDocument?) -> Unit,
@@ -130,17 +131,27 @@ internal fun HomeScreen(state: VaultUiState, actions: HomeActions) {
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (openFolder == null && !searching) {
+        if (!searching) {
             item(key = "actions") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickAction(R.drawable.ic_scan, R.string.home_scan, Modifier.weight(1f), !state.busy, actions.onScan)
                     QuickAction(R.drawable.ic_add, R.string.action_import, Modifier.weight(1f), !state.busy, actions.onImport)
                     QuickAction(R.drawable.ic_sparkle, R.string.action_ask, Modifier.weight(1f), true, actions.onOpenAssistant)
-                    QuickAction(R.drawable.ic_folder_add, R.string.action_new_folder, Modifier.weight(1f), !state.busy) {
-                        nameDialog = NameDialog.NewFolder()
+                }
+            }
+        }
+        if (openFolder == null && !searching) {
+            item(key = "folders-title") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.folders_title), style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(enabled = !state.busy, onClick = { nameDialog = NameDialog.NewFolder() }) {
+                        AppIcon(R.drawable.ic_folder_add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_new_folder))
                     }
                 }
             }
-            item(key = "folders-title") { SectionTitle(R.string.folders_title) }
             item(key = "folders") {
                 if (state.folders.isEmpty()) {
                     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),

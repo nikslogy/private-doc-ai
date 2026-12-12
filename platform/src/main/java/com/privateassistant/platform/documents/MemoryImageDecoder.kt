@@ -10,7 +10,12 @@ import java.util.zip.CRC32
 
 /** Validates framing and decodes bounded pixels without a plaintext temporary file. */
 internal object MemoryImageDecoder {
-    fun <T> withDecodedImage(bytes: ByteArray, mimeType: String, consume: (Bitmap, PageGeometry) -> T): T {
+    fun <T> withDecodedImage(bytes: ByteArray, mimeType: String, consume: (Bitmap, PageGeometry) -> T): T =
+        withDecodedImage(bytes, mimeType, null, consume)
+
+    /** CameraX supplies the clockwise rotation separately. Apply it once, retaining EXIF mirroring. */
+    fun <T> withDecodedImage(bytes: ByteArray, mimeType: String, rotationDegrees: Int?,
+        consume: (Bitmap, PageGeometry) -> T): T {
         val started = System.nanoTime()
         checkBudget(started)
         validateFraming(bytes, mimeType)
@@ -18,12 +23,22 @@ internal object MemoryImageDecoder {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) fail(ParseFailure.INVALID_INPUT)
         if (bounds.outWidth.toLong() * bounds.outHeight > MemoryDocumentParser.MAX_SOURCE_PIXELS) fail(ParseFailure.PIXEL_LIMIT)
-        val orientation = try {
+        val exif = try {
             ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         } catch (_: IOException) {
             fail(ParseFailure.INVALID_INPUT)
         }
-        if (orientation !in 0..8) fail(ParseFailure.INVALID_INPUT)
+        if (exif !in 0..8) fail(ParseFailure.INVALID_INPUT)
+        val orientation = if (rotationDegrees == null) exif else {
+            val mirrored = exif == 2 || exif == 4 || exif == 5 || exif == 7
+            when (rotationDegrees) {
+                0 -> if (mirrored) 2 else 1
+                90 -> if (mirrored) 7 else 6
+                180 -> if (mirrored) 4 else 3
+                270 -> if (mirrored) 5 else 8
+                else -> fail(ParseFailure.INVALID_INPUT)
+            }
+        }
         checkBudget(started)
         val swapped = orientation in 5..8
         val geometry = PageGeometry(1, if (swapped) bounds.outHeight else bounds.outWidth, if (swapped) bounds.outWidth else bounds.outHeight)

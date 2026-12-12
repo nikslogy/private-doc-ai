@@ -74,6 +74,25 @@ class AssistantCommandParserTest {
         val command = parse("show my electricity bill") as AssistantCommand.FindDocument
         assertEquals(listOf("electricity", "bill"), command.hint.terms)
     }
+
+    @Test fun questionsAboutFormatsAndIdentifiersDoNotRevealValuesOrCreateFiles() {
+        for (question in listOf(
+            "What is a PDF?", "What is in a PDF?", "How do I compress a PDF?", "How do I resize an image to 100KB?",
+            "What is PAN?", "What’s an Aadhaar card?", "How does email work?", "Define bank account",
+            "Explain how to get a passport photo", "What size is a passport photo?", "Write a birthday greeting",
+            "When does my passport expire?", "What does my email say?", "Summarise my PAN card",
+            "What is printed in this image?", "Show me a PDF", "Help me understand GST",
+        )) assertNull(question, parse(question))
+    }
+
+    @Test fun explicitIdentifierAndFormatRequestsStillWork() {
+        for (request in listOf("my DOB", "What’s my date of birth?", "When is my birthday?")) {
+            assertEquals(request, AssistantCommand.LookupIdentifier(IdentifierKind.DATE_OF_BIRTH), parse(request))
+        }
+        assertTrue(parse("can you show me my PAN card?") is AssistantCommand.FindDocument)
+        assertTrue(parse("can you convert my photo to PDF?") is AssistantCommand.ConvertToPdf)
+        assertTrue(parse("my PAN card in image format") is AssistantCommand.ConvertToImage)
+    }
 }
 
 class DocumentResolverTest {

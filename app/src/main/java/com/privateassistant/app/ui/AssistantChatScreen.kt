@@ -80,7 +80,6 @@ internal class AssistantCallbacks(
     val onSelectAllDocuments: () -> Unit,
     val onViewSource: (AssistantCitationUi) -> Unit,
     val onOpenModels: () -> Unit,
-    val onRefreshModel: () -> Unit,
     val onConfirmAction: (Long) -> Unit,
     val onCancelAction: (Long) -> Unit,
     val onChooseActionDocument: (Long, VaultDocument) -> Unit,
@@ -96,7 +95,6 @@ internal fun AssistantChatScreen(state: AssistantChatUiState, callbacks: Assista
     val selected = state.selectedDocument
     val canSend = !state.busy && state.draft.isNotBlank() && state.draft.length <= MAX_DRAFT_UTF16
 
-    LaunchedEffect(Unit) { callbacks.onRefreshModel() }
     LaunchedEffect(state.messages.size, state.busy, state.message) {
         if (state.messages.isNotEmpty()) {
             val trailing = (if (state.busy) 1 else 0) + (if (state.message != null) 1 else 0)

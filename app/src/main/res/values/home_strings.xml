@@ -5,6 +5,12 @@
     <string name="home_greeting">Your private vault</string>
     <string name="home_subtitle">Encrypted on this phone. Nothing is uploaded.</string>
     <string name="home_search">Search documents and text</string>
+    <string name="home_scan">Scan</string>
+    <string name="home_scan_saved">Scan saved in your vault.</string>
+    <string name="home_scan_duplicate">This scan is already in your vault.</string>
+    <string name="home_scan_error">Couldn’t read a page. Remove it and scan it again.</string>
+    <string name="home_scan_too_large">This PDF exceeds 25 MiB. Remove a page and save the rest first.</string>
+    <string name="home_scan_memory">There isn’t enough memory for this scan. Try fewer pages.</string>
     <string name="action_import">Import</string>
     <string name="action_ask">Ask</string>
     <string name="action_new_folder">New folder</string>

@@ -46,7 +46,11 @@ object DocumentPassageRetriever {
             .filterNot { stem(it) in stopWords }.distinct().take(MAX_QUERY_TERMS).toList()
     }
 
-    fun retrieve(question: String, sources: List<DocumentRetrievalSource>): RetrievedDocumentContext {
+    fun retrieve(
+        question: String,
+        sources: List<DocumentRetrievalSource>,
+        explicitlySelected: Boolean = false,
+    ): RetrievedDocumentContext {
         require(question.isNotBlank() && question.length <= LocalChatPrompt.MAX_QUESTION_UTF16)
         require(sources.map { it.source.ref }.distinct().size == sources.size) { "Duplicate source revision" }
         val isSummary = isSummaryQuestion(question)
@@ -82,9 +86,13 @@ object DocumentPassageRetriever {
                         val span = EvidenceSpan(selected.source.ref, page.pageNumber, start, quoteEnd, page.text.substring(start, quoteEnd))
                         check(EvidenceValidator().validate(span, selected.source).isValid)
                         val terms = tokens(span.quote).toSet()
-                        val matched = query.count { it in terms }
-                        val score = query.sumOf { term -> if (term in terms) { if (term.any(Char::isDigit)) 6 else 3 } else 0 } +
-                            if (query.size > 1 && matched == query.size) 4 else 0
+                        var score = 0
+                        var matched = 0
+                        for (term in query) if (term in terms) {
+                            matched++
+                            score += if (term.any(Char::isDigit)) 6 else 3
+                        }
+                        if (query.size > 1 && matched == query.size) score += 4
                         candidates += Candidate(span, sourceIndex, score)
                     }
                     start = end
@@ -98,7 +106,7 @@ object DocumentPassageRetriever {
                     .thenBy { it.span.pageNumber }.thenBy { it.span.startOffset }).take(MAX_PASSAGES)
             // A small explicitly selected source can be read in full even when paraphrased query
             // terms do not overlap. Across sources, do not guess which document the user meant.
-            sources.size == 1 && candidates.size <= MAX_PASSAGES -> candidates
+            explicitlySelected && sources.size == 1 && candidates.size <= MAX_PASSAGES -> candidates
             else -> emptyList()
         }
         return RetrievedDocumentContext(selected.map { it.span }, isSummary,

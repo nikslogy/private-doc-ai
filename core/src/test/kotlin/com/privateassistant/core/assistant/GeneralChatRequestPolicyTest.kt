@@ -1,6 +1,8 @@
 package com.privateassistant.core.assistant
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -32,6 +34,23 @@ class GeneralChatRequestPolicyTest {
             "Find the policy number.",
             "I uploaded a policy. What is its coverage?",
         ).forEach { assertEquals(it, GeneralChatRoute.CHOOSE_DOCUMENT, GeneralChatRequestPolicy.route(it)) }
+    }
+
+    @Test fun unrecognizedPersonalFieldsAndSummariesRequireEvidence() {
+        listOf("What is my salary?", "Who’s my employer?", "What’s our reservation code?",
+            "How much did I earn?", "What is my cat called?", "Summarise it",
+        ).forEach { assertEquals(it, GeneralChatRoute.CHOOSE_DOCUMENT, GeneralChatRequestPolicy.route(it)) }
+    }
+
+    @Test fun definitionsAndTutorialsCanSkipPrivateSourceReads() {
+        for (question in listOf("What is a PDF?", "What is PAN?", "How does email work?", "How do I compress a PDF?")) {
+            assertEquals(question, GeneralChatRoute.GENERATE, GeneralChatRequestPolicy.route(question))
+            assertTrue(question, GeneralChatRequestPolicy.isGeneralExplanation(question))
+        }
+        for (question in listOf("What is my PAN?", "How does cancellation work?", "Explain this PDF",
+            "Tell me about cancellation", "What does the policy say about my passport?")) {
+            assertFalse(question, GeneralChatRequestPolicy.isGeneralExplanation(question))
+        }
     }
 
     @Test fun definiteNumericLookupCannotFallThroughToUngroundedGeneration() {

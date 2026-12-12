@@ -61,8 +61,16 @@ class DocumentPassageRetrieverTest {
     @Test fun selectedSmallDocumentAllowsParaphraseButMultiSourceDoesNotGuess() {
         val first = source("synthetic-first", true, "A blue triangle appears in the illustration.")
         val second = source("synthetic-second", true, "A red circle appears in the illustration.")
-        assertTrue(DocumentPassageRetriever.retrieve("Describe the shape", listOf(first)).passages.isNotEmpty())
+        assertTrue(DocumentPassageRetriever.retrieve("Describe the shape", listOf(first),
+            explicitlySelected = true).passages.isNotEmpty())
         assertTrue(DocumentPassageRetriever.retrieve("Tell me the refund deadline", listOf(first, second)).passages.isEmpty())
+    }
+
+    @Test fun aSingleReadableFileInTheVaultIsNotAnExplicitSourceSelection() {
+        val first = source("synthetic-first", true, "A blue triangle appears in the illustration.")
+        assertTrue(DocumentPassageRetriever.retrieve("What is my salary?", listOf(first)).passages.isEmpty())
+        assertTrue(DocumentPassageRetriever.retrieve("What shape is blue?", listOf(first)).passages.isNotEmpty())
+        assertTrue(DocumentPassageRetriever.retrieve("Summarise it", listOf(first)).passages.isNotEmpty())
     }
 
     @Test fun sourceAndCharacterBudgetsAreExplicitAndNeverFabricateOffsets() {

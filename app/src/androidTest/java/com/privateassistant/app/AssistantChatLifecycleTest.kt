@@ -53,6 +53,26 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AssistantChatLifecycleTest {
     @Test
+    fun exactPrintedFieldsAcrossDocumentsSkipModelAndKeepBothSources() = runBlocking {
+        val first = document("payslip-one")
+        val second = document("payslip-two")
+        val backend = RecordingBackend { error("Exact fields should not require generation") }
+        withModel({ pages(it, if (it.id == first.id) "Net salary: INR 30,001" else "Net salary: INR 30,002") },
+            backend = backend) {
+            unlock(first, second)
+            onMain { model.selectAllDocuments() }
+            ask("What is my net salary?")
+            val answer = response()
+            assertEquals(AssistantMessageKind.DOCUMENT, answer.kind)
+            assertEquals(setOf(first.id, second.id), answer.citations.map { it.documentId }.toSet())
+            assertEquals(setOf("Net salary: INR 30,001", "Net salary: INR 30,002"),
+                answer.citations.map { it.quote }.toSet())
+            assertTrue(answer.citations.all { answer.text.contains(it.quote) })
+            assertTrue(backend.requests.isEmpty())
+        }
+    }
+
+    @Test
     fun selectedDocumentQuestionReturnsExactCitedPremium() = runBlocking {
         val document = document("exact")
         val quote = "Total premium: INR 1,23,456.70"
@@ -564,6 +584,88 @@ class AssistantChatLifecycleTest {
             val second = response()
             onMain { model.lock() }
             onMain { model.confirmAction(second.id) }
+            assertTrue(tools.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun unifiedChatRequiresEvidenceForPersonalQuestions() = runBlocking {
+        val document = document("unrelated")
+        val backend = RecordingBackend { "An unsupported general answer." }
+        var readable = false
+        withModel({ if (readable) pages(it, "Gardening notes for spring.") else emptyList() },
+            backend = backend, tools = RecordingTools()) {
+            unlock(document)
+            onMain { model.selectAllDocuments() }
+            ask("What is my salary?")
+            assertEquals(context.getString(R.string.chat_document_incomplete), response().text)
+            readable = true
+            ask("Who is my employer?")
+            assertEquals(context.getString(R.string.chat_no_passages), response().text)
+            assertTrue(backend.requests.isEmpty())
+            ask("Which animal says meow?")
+            assertEquals(AssistantMessageKind.MODEL, response().kind)
+            val general = backend.requests.single()
+            assertEquals(LocalChatProfile.GENERAL, general.profile)
+            assertTrue(general.history.isEmpty())
+        }
+    }
+
+    @Test
+    fun automaticOcrRevokesPendingEvidenceAndPreservesFocus() = runBlocking {
+        val document = document("ocr").copy(indexState = VaultIndexState.NEEDS_OCR)
+        val question = "How does cancellation work?"
+        val entered = CompletableDeferred<Job>()
+        val release = CompletableDeferred<Unit>()
+        val backend = RecordingBackend {
+            entered.complete(requireNotNull(currentCoroutineContext()[Job]))
+            withContext(NonCancellable) { release.await() }
+            "Cancellation requires written notice. [1]"
+        }
+        try {
+            withModel({ pages(it, "Cancellation requires written notice.") }, backend = backend) {
+                releaseOnClose(release)
+                unlock(document)
+                onMain { model.selectDocument(document) }
+                ask(question)
+                val oldJob = withTimeout(TIMEOUT_MILLIS) { entered.await() }
+                onMain {
+                    model.documentTextAdded(document.id)
+                    model.setDocuments(listOf(document.copy(indexState = VaultIndexState.INDEXED)))
+                }
+                release.complete(Unit)
+                withTimeout(TIMEOUT_MILLIS) { oldJob.join() }
+                val state = model.state.value
+                assertFalse(state.busy)
+                assertTrue(state.messages.isEmpty())
+                assertEquals(question, state.draft)
+                assertEquals(R.string.chat_source_changed, state.message)
+                assertEquals(VaultIndexState.INDEXED, state.selectedDocument?.indexState)
+                onMain { model.send() }
+                assertEquals(document.id, response().citations.single().documentId)
+                onMain { model.documentTextAdded(document.id) }
+                assertFalse(model.state.value.messages.any { it.citations.isNotEmpty() })
+            }
+        } finally { release.complete(Unit) }
+    }
+
+    @Test
+    fun educationalQuestionDoesNotReadIdentifiersOrProposeTools() = runBlocking {
+        val reads = AtomicInteger()
+        val backend = RecordingBackend { "A synthetic general response." }
+        val tools = RecordingTools()
+        withModel({ reads.incrementAndGet(); pages(it, "PAN: ABCPE1234F") }, backend = backend, tools = tools) {
+            unlock(document("card"))
+            onMain { model.selectAllDocuments() }
+            for (question in listOf("What is PAN?", "How does email work?", "What is a PDF?", "How do I compress a PDF?")) {
+                ask(question)
+                val answer = response()
+                assertEquals(AssistantMessageKind.MODEL, answer.kind)
+                assertTrue(answer.identifiers.isEmpty() && answer.action == null)
+                assertEquals(LocalChatProfile.GENERAL, backend.requests.last().profile)
+                assertEquals(question, backend.requests.last().question)
+            }
+            assertEquals(0, reads.get())
             assertTrue(tools.requests.isEmpty())
         }
     }

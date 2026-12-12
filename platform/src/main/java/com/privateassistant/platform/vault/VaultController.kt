@@ -209,62 +209,63 @@ class VaultController(context: Context) {
     }
 
     /**
-     * Called only from an explicit current user indexing action. A null script refreshes native
-     * extraction without OCR; a chosen script requests local recognition. Originals never change.
+     * Serialize indexers, but let the user search, rename or delete documents during native OCR.
+     * Previous evidence stays readable until a complete replacement is ready. No database object
+     * is used outside the operations lock. A lock, deletion or revision change revokes publication.
      */
-    suspend fun indexDocument(documentId: String, script: OcrScript? = null) = withContext(Dispatchers.IO) {
-        operations.withLock {
-            val active = requireSession()
-            val document = active.database.documents().find(validId(documentId)) ?: throw VaultIndexException()
-            val previous = VaultEvidenceStore.read(active.database, document)
-            var plaintext: ByteArray? = null
-            var completed = false
-            var failureState: String? = null
-            try {
-                commit(active, currentCoroutineContext()) {
-                    active.database.documents().updateIndex(document.id, document.pageCount, VaultIndexState.INDEXING.name)
+    suspend fun indexDocument(documentId: String, script: OcrScript? = null) {
+        val active = requireSession()
+        withContext(Dispatchers.IO) {
+            indexing.withLock {
+                val (document, previous, bytes) = operations.withLock {
+                    ensureSession(active)
+                    val row = active.database.documents().find(validId(documentId)) ?: throw VaultIndexException()
+                    val pages = VaultEvidenceStore.read(active.database, row)
+                    Triple(row, pages, readOriginal(active, row))
                 }
-                val bytes = readOriginal(active, document)
-                plaintext = bytes
-                val indexingContext = currentCoroutineContext()
-                // Supply only a revocation token; never capture the keyed Session in the engine.
-                val revoked = active.revoked
-                val engine = if (script == null) null else TesseractOcrEngine(
-                    modelDirectory = ocrModels::directory,
-                    cancellationRequested = { !indexingContext.isActive || revoked.get() },
-                )
-                val result = OfflineDocumentIndexer(ocrEngine = engine).index(document.mimeType, bytes, script)
-                currentCoroutineContext().ensureActive()
-                ensureSession(active)
-                val pages = VaultEvidenceStore.indexed(document, result, previous)
-                val terms = VaultEvidenceStore.prepareTerms(pages)
-                commit(active, currentCoroutineContext()) {
-                    VaultEvidenceStore.replace(active.database, document, pages, terms)
-                }
-                completed = true
-                refreshState(active)
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: VaultLockedException) {
-                throw failure
-            } catch (failure: VaultIntegrityException) {
-                failureState = if (previous.any { it.text.isNotBlank() }) VaultIndexState.PARTIAL.name else VaultIndexState.FAILED.name
-                throw failure
-            } catch (failure: Exception) {
-                if (session !== active) throw VaultLockedException()
-                failureState = if (previous.any { it.text.isNotBlank() }) VaultIndexState.PARTIAL.name else VaultIndexState.FAILED.name
-                throw VaultIndexException(failure)
-            } catch (failure: LinkageError) {
-                if (session !== active) throw VaultLockedException()
-                failureState = if (previous.any { it.text.isNotBlank() }) VaultIndexState.PARTIAL.name else VaultIndexState.FAILED.name
-                throw VaultIndexException(failure)
-            } finally {
-                plaintext?.fill(0)
-                // Cancellation/failure cannot replace earlier evidence. Do not touch a new session.
-                if (!completed) synchronized(sessionMonitor) {
-                    if (session === active) {
-                        active.database.documents().updateIndex(document.id, document.pageCount, failureState ?: document.indexState)
+                try {
+                    val indexingContext = currentCoroutineContext()
+                    val revoked = active.revoked
+                    val engine = if (script == null) null else TesseractOcrEngine(
+                        modelDirectory = ocrModels::directory,
+                        cancellationRequested = { !indexingContext.isActive || revoked.get() },
+                    )
+                    val result = OfflineDocumentIndexer(ocrEngine = engine).index(document.mimeType, bytes, script)
+                    indexingContext.ensureActive()
+                    ensureSession(active)
+                    val pages = VaultEvidenceStore.indexed(document, result, previous)
+                    val terms = VaultEvidenceStore.prepareTerms(pages)
+                    operations.withLock {
+                        commit(active, indexingContext) {
+                            val current = active.database.documents().find(document.id)
+                            if (current?.revisionId != document.revisionId) throw VaultSourceUnavailableException()
+                            VaultEvidenceStore.replace(active.database, current, pages, terms)
+                        }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: VaultException) {
+                    throw failure
+                } catch (failure: Exception) {
+                    markIndexFailure(active, document, previous)
+                    throw VaultIndexException(failure)
+                } catch (failure: LinkageError) {
+                    markIndexFailure(active, document, previous)
+                    throw VaultIndexException(failure)
+                } finally {
+                    bytes.fill(0)
+                }
+            }
+        }
+    }
+
+    private suspend fun markIndexFailure(active: Session, document: DocumentEntity, previous: List<VaultPageEvidence>) {
+        operations.withLock {
+            commit(active, currentCoroutineContext()) {
+                val current = active.database.documents().find(document.id)
+                if (current?.revisionId == document.revisionId) {
+                    val state = if (previous.any { it.text.isNotBlank() }) VaultIndexState.PARTIAL else VaultIndexState.FAILED
+                    active.database.documents().updateIndex(document.id, document.pageCount, state.name)
                 }
             }
         }
@@ -278,6 +279,12 @@ class VaultController(context: Context) {
         importStream(mimeType, displayName, folderId, parentDocumentId = null) {
             applicationContext.contentResolver.openInputStream(uri)
         }
+
+    /** The first saved copy of a camera scan is an immutable original. Caller clears [pdf]. */
+    suspend fun storeScan(pdf: ByteArray, displayName: String, folderId: String?): VaultDocument {
+        require(pdf.isNotEmpty())
+        return importStream("application/pdf", displayName, folderId, parentDocumentId = null) { ByteArrayInputStream(pdf) }
+    }
 
     /**
      * Stores an app-created derivative (for example a compressed copy) as a new immutable document.
@@ -621,6 +628,11 @@ class VaultController(context: Context) {
             return plaintext
         } catch (failure: Throwable) {
             plaintext.fill(0)
+            // Streaming AEAD reports authentication failure as IOException.
+            if (failure is IOException || failure is GeneralSecurityException) {
+                ensureSession(active)
+                throw VaultIntegrityException(failure)
+            }
             throw failure
         }
     }
@@ -741,6 +753,8 @@ class VaultController(context: Context) {
         // A second activity/controller must not recover files while another is publishing them.
         // All application components currently run in one Android process.
         private val operations = Mutex()
+        // Acquire this before operations, never while already holding operations.
+        private val indexing = Mutex()
         const val MAX_DOCUMENT_BYTES = 25L * 1024L * 1024L
         const val MAX_FOLDERS = 200
         const val MAX_FOLDER_NAME = 60

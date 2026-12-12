@@ -39,7 +39,22 @@ object AssistantCommandParser {
         val text = normalize(input)
         // Deleting, emailing or sending to someone stays with the existing direct controls.
         if (MUTATE_OR_SEND.containsMatchIn(text) || SEND_TO_RECIPIENT.containsMatchIn(text)) return null
-        val identifier = identifierKind(text)
+        val identifierMatch = IDENTIFIER_WORDS.firstOrNull { it.second.containsMatchIn(text) }
+        val identifier = identifierMatch?.first
+
+        // Match the complete lookup. A passing mention of a passport, a PAN or email in
+        // another question must not reveal a printed identifier or offer a file action.
+        if (identifierMatch != null && !PASSPORT_PHOTO.containsMatchIn(text)) {
+            val request = identifierMatch.second.replaceFirst(text, "#")
+            if (IDENTIFIER_REQUEST.matches(request)) {
+                if (DEFINITION.containsMatchIn(text) && !PERSONAL.containsMatchIn(text)) return null
+                val wantsDocument = (DOCUMENT_WORD.containsMatchIn(text) || DOC_VERB.containsMatchIn(text)) &&
+                    !NUMBER_WORD.containsMatchIn(text)
+                return if (wantsDocument) AssistantCommand.FindDocument(hint(text, identifier))
+                else AssistantCommand.LookupIdentifier(identifierMatch.first)
+            }
+        }
+        if (INFORMATION_REQUEST.containsMatchIn(text)) return null
 
         if (PASSPORT_PHOTO.containsMatchIn(text)) {
             val spec = if (US_SIZE.containsMatchIn(text)) PhotoSpec.US_2X2 else PhotoSpec.PASSPORT_35X45
@@ -50,8 +65,9 @@ object AssistantCommandParser {
                 return AssistantCommand.CompressToSize(bytes, hint(text, identifier))
             }
         }
-        val toImage = TO_IMAGE.containsMatchIn(text)
-        val toPdf = TO_PDF.containsMatchIn(text)
+        val conversion = CONVERSION_REQUEST.containsMatchIn(text)
+        val toImage = conversion && TO_IMAGE.containsMatchIn(text)
+        val toPdf = conversion && TO_PDF.containsMatchIn(text)
         if (toImage && !toPdf) return AssistantCommand.ConvertToImage(hint(text, identifier))
         if (toPdf && !toImage) return AssistantCommand.ConvertToPdf(hint(text, identifier))
         if (toImage && toPdf) {
@@ -60,16 +76,10 @@ object AssistantCommandParser {
             return if (last == "pdf") AssistantCommand.ConvertToPdf(hint(text, identifier))
             else AssistantCommand.ConvertToImage(hint(text, identifier))
         }
-        if (identifier != null) {
-            val wantsDocument = (DOCUMENT_WORD.containsMatchIn(text) || DOC_VERB.containsMatchIn(text)) &&
-                !NUMBER_WORD.containsMatchIn(text)
-            return if (wantsDocument) AssistantCommand.FindDocument(hint(text, identifier))
-            else AssistantCommand.LookupIdentifier(identifier)
-        }
         if (FIND_VERB.containsMatchIn(text) && !QUESTION.containsMatchIn(text) &&
             (PERSONAL.containsMatchIn(text) || DOCUMENT_WORD.containsMatchIn(text))) {
-            val hint = hint(text, null)
-            if (hint.terms.isNotEmpty()) return AssistantCommand.FindDocument(hint)
+            val hint = hint(text, identifier)
+            if (hint.terms.isNotEmpty() || identifier != null) return AssistantCommand.FindDocument(hint)
         }
         return null
     }
@@ -108,6 +118,21 @@ object AssistantCommandParser {
     private val SEND_TO_RECIPIENT = Regex("\\b(?:send|forward|share|email|mail)\\b.*\\bto (?!(?:an? )?" +
         "(?:pdf|jpe?g|png|image|photo|picture|pic)s?\\b)[\\p{L}\\p{N}@]")
     private val WORD = Regex("[\\p{L}\\p{N}]+")
+    private val IDENTIFIER_REQUEST = Regex(
+        "(?:please )?(?:(?:can|could|would|will) you )?(?:(?:what(?:'s| is)|when is|where(?:'s| is)|" +
+            "tell me|give me|show(?: me)?|open|view|display|find(?: me)?|get(?: me)?|fetch|i (?:want|need)) )?" +
+            "(?:(?:my|the|our|bank) )*#(?: card)?(?: (?:number|no|num|code|address|document|file))?(?: please)?[?.!]*",
+    )
+    private val DEFINITION = Regex("^(?:please )?what(?:'s| is) (?!the )")
+    private val INFORMATION_REQUEST = Regex(
+        "^(?:please )?(?:(?:can|would|could) you )?(?:what|who|when|which|why|how|is|are|does|do|did|" +
+            "explain|define|describe|summari[sz]e|summary|tell me about|write|draft|compare|read)\\b",
+    )
+    private val CONVERSION_REQUEST = Regex(
+        "\\b(?:convert|turn|make|create|change|send|give|need|want|export|as|into|to)\\b|" +
+            "\\bin (?:an? )?(?:pdf|image|jpe?g|png|photo|picture|pic)s?\\b|" +
+            "\\b(?:pdf|image|jpe?g|png|photo|picture|scan)s? ?2 ?(?:pdf|image|jpe?g|png)\\b",
+    )
     private val SIZE = Regex("(\\d{1,5}(?:\\.\\d{1,2})?)\\s?(kb|kbs|kilobytes?|k|mb|mbs|megabytes?)\\b")
     private val SIZE_LIMIT = Regex("\\b(?:under|below|less than|lesser than|smaller than|within|up ?to|max(?:imum)?|" +
         "not more than|no more than|at most|lower than|less then)\\b|<")

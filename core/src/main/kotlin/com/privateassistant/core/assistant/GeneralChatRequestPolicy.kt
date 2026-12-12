@@ -14,8 +14,7 @@ enum class GeneralChatRoute { GENERATE, CHOOSE_DOCUMENT, USE_DOCUMENT_CONTROLS }
 object GeneralChatRequestPolicy {
     fun route(question: String): GeneralChatRoute {
         require(question.isNotBlank() && question.length <= LocalChatPrompt.MAX_QUESTION_UTF16)
-        val text = Normalizer.normalize(question, Normalizer.Form.NFC)
-            .lowercase(Locale.ROOT).replace('\u2019', '\'').trim().replace(WHITESPACE, " ")
+        val text = normalize(question)
 
         val document = DOCUMENT_TOPIC.containsMatchIn(text)
         val personal = PERSONAL_SCOPE.containsMatchIn(text) || PERSONAL_SOURCE.containsMatchIn(text) ||
@@ -26,11 +25,16 @@ object GeneralChatRequestPolicy {
         // to claim that a file was changed, shared or sent. Broad imperative
         // matching is deliberately conservative, including missing objects.
         if (DIRECT_ACTION.containsMatchIn(text) || EXTERNAL_MESSAGE.containsMatchIn(text) ||
-            (ACTION_WORD.containsMatchIn(text) && (document || ACTION_OBJECT.containsMatchIn(text)))) {
+            (ACTION_WORD.containsMatchIn(text) && (document || ACTION_OBJECT.containsMatchIn(text)) &&
+                !isExplanation(text))) {
             return GeneralChatRoute.USE_DOCUMENT_CONTROLS
         }
 
-        if ((personal && (document || field)) ||
+        // A possessive lookup can refer to any private field, including ones the
+        // printed-field extractor doesn't know. Never guess these in general chat.
+        if (OWNER.containsMatchIn(text) || PERSONAL_FACT.containsMatchIn(text) ||
+            DocumentPassageRetriever.isSummaryQuestion(text) ||
+            (personal && (document || field)) ||
             (DOCUMENT_LOOKUP.containsMatchIn(text) && (document || field)) ||
             (VALUE_QUESTION.containsMatchIn(text) && field)) {
             return GeneralChatRoute.CHOOSE_DOCUMENT
@@ -39,7 +43,28 @@ object GeneralChatRequestPolicy {
         return GeneralChatRoute.GENERATE
     }
 
+    /** A definition or tutorial without a private reference needs no vault read. */
+    fun isGeneralExplanation(question: String): Boolean = isExplanation(normalize(question))
+
+    private fun isExplanation(text: String): Boolean {
+        if (PERSONAL_SCOPE.containsMatchIn(text) || PERSONAL_SOURCE.containsMatchIn(text) ||
+            REFERENCE.containsMatchIn(text) || PERSONAL_FACT.containsMatchIn(text)) return false
+        return EXPLANATION.containsMatchIn(text) &&
+            (FILE_FORMAT.containsMatchIn(text) || AssistantCommandParser.identifierKind(text) != null)
+    }
+
+    private fun normalize(question: String): String = Normalizer.normalize(question, Normalizer.Form.NFC)
+        .lowercase(Locale.ROOT).replace('\u2019', '\'').trim().replace(WHITESPACE, " ")
+
     private val WHITESPACE = Regex("\\s+")
+    private val FILE_FORMAT = Regex("\\b(?:pdf|png|jpe?g|photo|image|picture)s?\\b")
+    private val OWNER = Regex("\\b(?:my|our|mine|ours)\\b")
+    private val PERSONAL_FACT = Regex("\\b(?:am i|was i|have i|did i|do i (?:owe|earn|pay|have)|i (?:owe|earn|paid))\\b")
+    private val REFERENCE = Regex("\\b(?:this|that|these|those|its|mine|ours|according to|from the|in the)\\b")
+    private val EXPLANATION = Regex(
+        "^(?:please )?(?:(?:can|could|would) you )?(?:what(?:'s| is| does) (?!the )|how (?:do i |can i |to )|" +
+            "how (?:do|does) .+ work\\b|explain |define |tell me about )",
+    )
     private val DOCUMENT_TOPIC = Regex(
         "\\b(?:documents?|docs?|files?|pdfs?|invoices?|polic(?:y|ies)|photos?|images?|pictures?|scans?|vault|attachments?)\\b",
     )

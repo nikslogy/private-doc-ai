@@ -17,6 +17,8 @@ import com.privateassistant.core.RevisionText
 import com.privateassistant.core.facts.LabelledFieldExtractor
 import com.privateassistant.platform.documents.ExtractionMethod
 import com.privateassistant.platform.documents.OcrScript
+import com.privateassistant.platform.scanner.ScanException
+import com.privateassistant.platform.scanner.ScanProcessor
 import com.privateassistant.platform.vault.VaultAuthenticationRequiredException
 import com.privateassistant.platform.vault.VaultController
 import com.privateassistant.platform.vault.VaultDocument
@@ -79,6 +81,7 @@ data class VaultUiState(
     val factsLoading: Boolean = false,
     val factsFailed: Boolean = false,
     val modelManagerOpen: Boolean = false,
+    val scannerOpen: Boolean = false,
     val indexing: Boolean = false,
     /** Documents still waiting for automatic background text reading. */
     val autoReadRemaining: Int = 0,
@@ -185,6 +188,59 @@ class VaultUiModel(
         vault.lock()
     }
 
+    fun openScanner() {
+        val state = mutableState.value
+        if (!state.unlocked || state.busy || state.page != AppPage.DOCUMENTS ||
+            state.selectedDocument != null || state.scannerOpen) return
+        mutableState.update { it.copy(scannerOpen = true) }
+    }
+
+    fun closeScanner() {
+        if (!mutableState.value.busy) mutableState.update { it.copy(scannerOpen = false) }
+    }
+
+    /** Camera frames stay in the scanner composition. Only an explicit save creates a file. */
+    internal fun saveScan(displayName: String, batch: ScanBatch) {
+        val state = mutableState.value
+        if (!state.unlocked || !state.scannerOpen || state.busy || batch.pages.isEmpty()) {
+            batch.close()
+            return
+        }
+        runOperation { expectedSession ->
+            requireSession(expectedSession)
+            val pdf = try {
+                ScanProcessor.createPdf(batch.pages)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: ScanException) {
+                val message = when (failure.reason) {
+                    ScanException.Reason.INPUT_LIMIT -> R.string.home_scan_memory
+                    ScanException.Reason.OUTPUT_LIMIT -> R.string.home_scan_too_large
+                    ScanException.Reason.INVALID_INPUT -> R.string.home_scan_error
+                }
+                publish(expectedSession) { it.copy(message = message) }
+                return@runOperation
+            }
+            val saved = try {
+                requireSession(expectedSession)
+                vault.storeScan(pdf, displayName, state.openFolderId)
+            } catch (failure: VaultImportException) {
+                publish(expectedSession) { it.copy(message = importFailureMessage(failure.reason)) }
+                return@runOperation
+            } finally {
+                pdf.fill(0)
+            }
+            val duplicate = state.documents.any { it.id == saved.id }
+            val documents = vault.documents()
+            publish(expectedSession) { it.copy(documents = documents, scannerOpen = false, query = "",
+                openFolderId = saved.folderId, message = if (duplicate) R.string.home_scan_duplicate else R.string.home_scan_saved) }
+            if (state.documents.isEmpty()) assistant.selectAllDocuments()
+            startAutoRead()
+        }
+        // Also release if a lock cancels this job before its coroutine body runs.
+        operation?.invokeOnCompletion { batch.close() } ?: batch.close()
+    }
+
     fun receiveImports(uris: List<Uri>) {
         if (uris.isEmpty()) return
         pendingImports = uris
@@ -266,22 +322,22 @@ class VaultUiModel(
                         vault.indexDocument(document.id, OcrScript.LATIN)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (failure: VaultLockedException) {
-                        throw failure
-                    } catch (_: Exception) {
-                        // The document keeps its original and shows its failed/partial status.
+                    } catch (failure: Exception) {
+                        if (handleSessionFailure(expectedSession, failure)) return@launch
+                        // A recognition failure preserves the original and previous evidence.
                     }
                     requireSession(expectedSession)
                     assistant.documentTextAdded(document.id)
                     val documents = vault.documents()
                     publish(expectedSession) { state -> state.copy(documents = documents,
                         selectedDocument = state.selectedDocument?.let { open -> documents.firstOrNull { it.id == open.id } ?: open }) }
+                    if (mutableState.value.query.isNotBlank()) refreshSearch()
                     mutableState.value.selectedDocument?.takeIf { it.id == document.id }?.let { loadEvidence(it) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                // Lock or session change: the next unlock starts again.
+            } catch (failure: Exception) {
+                if (!handleSessionFailure(expectedSession, failure)) showMessage(R.string.indexing_failed)
             } finally {
                 if (session == expectedSession) mutableState.update { it.copy(autoReadRemaining = 0) }
             }
@@ -301,7 +357,8 @@ class VaultUiModel(
                 vault.renderPreview(document.id, document.revisionId, page, PREVIEW_EDGE)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                if (handleSessionFailure(expectedSession, failure)) return@launch
                 null
             }
             if (session == expectedSession && generation == previewGeneration &&
@@ -498,8 +555,12 @@ class VaultUiModel(
     fun setPage(page: AppPage) {
         if (!mutableState.value.unlocked) return
         if (page != AppPage.ASSISTANT) assistant.cancel()
-        else assistant.refreshModel()
-        if (mutableState.value.modelManagerOpen) models.cancel()
+        // Readiness is checked at unlock and after model management. A tab change alone
+        // shouldn't reread 347 MB of weights. Generation still acquires a fresh verified lease.
+        if (mutableState.value.modelManagerOpen) {
+            models.cancel()
+            assistant.refreshModel()
+        }
         closeDocument()
         mutableState.update { it.copy(page = page, modelManagerOpen = false) }
     }

@@ -33,7 +33,8 @@ permissions = {node.get(a+'name') for node in list(root.findall('uses-permission
 internet = 'android.permission.INTERNET' in permissions
 if internet != (flavor == 'connected'):
     raise SystemExit(f'{flavor}: unexpected INTERNET permission state: {internet}')
-for permission in ('MANAGE_EXTERNAL_STORAGE', 'READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE', 'QUERY_ALL_PACKAGES', 'REQUEST_INSTALL_PACKAGES'):
+for permission in ('MANAGE_EXTERNAL_STORAGE', 'READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE', 'QUERY_ALL_PACKAGES', 'REQUEST_INSTALL_PACKAGES',
+                   'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'READ_CONTACTS'):
     if 'android.permission.' + permission in permissions:
         raise SystemExit(f'Forbidden broad permission: {permission}')
 application = root.find('application')
@@ -62,7 +63,8 @@ permissions = set(re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'", te
 internet = 'android.permission.INTERNET' in permissions
 if internet != (flavor == 'connected'):
     raise SystemExit(f'{flavor}: unexpected INTERNET permission state: {internet}')
-for permission in ('MANAGE_EXTERNAL_STORAGE', 'READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE', 'QUERY_ALL_PACKAGES', 'REQUEST_INSTALL_PACKAGES'):
+for permission in ('MANAGE_EXTERNAL_STORAGE', 'READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE', 'QUERY_ALL_PACKAGES', 'REQUEST_INSTALL_PACKAGES',
+                   'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'READ_CONTACTS'):
     if 'android.permission.' + permission in permissions:
         raise SystemExit(f'Forbidden broad permission: {permission}')
 tree = (directory / 'manifest-tree.txt').read_text()

@@ -17,6 +17,7 @@ import com.privateassistant.core.assistant.DocumentHint
 import com.privateassistant.core.assistant.DocumentResolution
 import com.privateassistant.core.assistant.DocumentResolver
 import com.privateassistant.core.assistant.PhotoSpec
+import com.privateassistant.core.assistant.PrintedLineLookup
 import com.privateassistant.core.assistant.SourceRequirement
 import com.privateassistant.core.identity.IdentifierKind
 import com.privateassistant.core.identity.PersonalIdentifierExtractor
@@ -111,6 +112,8 @@ class AssistantChatUiModel internal constructor(
     private var readinessEpoch = 0L
     private var token = AtomicBoolean(true)
     private val history = ArrayList<ChatTurn>()
+    /** Includes sources being ranked or read. Empty during general generation and confirmed file work. */
+    private var pendingEvidence = emptySet<String>()
     /** Which identifier kinds each scanned revision contains; derived plaintext metadata, memory only. */
     private val identifierIndex = HashMap<Pair<String, String>, Set<IdentifierKind>>()
     /** Documents this chat created; their arrival does not invalidate an all-documents scope. */
@@ -143,7 +146,7 @@ class AssistantChatUiModel internal constructor(
         identifierIndex.keys.retainAll(newRefs)
         // Renames/moves keep the same revisions; only removed/changed sources or others' imports revoke scope.
         val scopeChanged = !newRefs.containsAll(oldRefs) || (newRefs - oldRefs).any { it.first !in ownCreated }
-        if (before.allDocuments && scopeChanged) {
+        if (scopeChanged && (before.allDocuments || oldRefs.any { it.first in pendingEvidence && it !in newRefs })) {
             clearConversation()
             mutableState.update { it.copy(message = R.string.chat_source_changed) }
         }
@@ -151,20 +154,38 @@ class AssistantChatUiModel internal constructor(
             clearConversation()
             mutableState.update { it.copy(selectedDocument = null, message = R.string.chat_source_unavailable) }
         }
-        mutableState.update { it.copy(documents = documents.toList()) }
+        mutableState.update { state ->
+            state.copy(documents = documents.toList(),
+                selectedDocument = state.selectedDocument?.let { focus ->
+                    documents.firstOrNull { it.id == focus.id && it.revisionId == focus.revisionId }
+                })
+        }
     }
 
     /** OCR can change evidence even though the original revision ID stays immutable. */
     fun invalidateDocument(documentId: String) {
         identifierIndex.keys.removeAll { it.first == documentId }
-        if (!unlocked || (!mutableState.value.allDocuments && mutableState.value.selectedDocument?.id != documentId)) return
+        if (!unlocked || (!mutableState.value.allDocuments && mutableState.value.selectedDocument?.id != documentId &&
+                documentId !in pendingEvidence)) return
         clearConversation()
         mutableState.update { it.copy(selectedDocument = null, message = R.string.chat_source_changed) }
     }
 
-    /** New text was read for a document that had none; cached identifier kinds are stale, citations are not. */
+    /** A mixed PDF may already have native text when automatic OCR replaces its evidence. */
     fun documentTextAdded(documentId: String) {
+        if (!unlocked) return
         identifierIndex.keys.removeAll { it.first == documentId }
+        val interrupted = documentId in pendingEvidence
+        if (interrupted) revoke()
+        mutableState.update { state ->
+            val messages = state.messages.filterNot { reply -> reply.citations.any { it.documentId == documentId } }
+            if (!interrupted && messages.size == state.messages.size) return@update state
+            // Preserve the user's draft, document focus and unrelated conversations.
+            // A confirmed file action reads the original, so OCR must not cancel it.
+            val retry = messages.lastOrNull()?.takeIf { interrupted && it.user }
+            state.copy(messages = if (retry != null) messages.dropLast(1) else messages,
+                draft = retry?.text ?: state.draft, busy = !interrupted && state.busy, message = R.string.chat_source_changed)
+        }
     }
 
     fun setDraft(text: String) {
@@ -227,27 +248,32 @@ class AssistantChatUiModel internal constructor(
         mutableState.update { it.copy(draft = "", busy = true, message = null) }
         fun current() = unlocked && epoch == expectedEpoch && !request.get()
         val command = if (tools != null) AssistantCommandParser.parse(question) else null
+        val route = GeneralChatRequestPolicy.route(question)
         operation = scope.launch {
             try {
                 if (command != null) {
-                    handleCommand(command, snapshot.documents, selected, request, ::current)
-                } else if (selected == null && !snapshot.allDocuments) {
-                    when (GeneralChatRequestPolicy.route(question)) {
+                    val candidates = if (command is AssistantCommand.LookupIdentifier && selected != null)
+                        listOf(selected) else snapshot.documents
+                    pendingEvidence = candidates.map { it.id }.toSet()
+                    handleCommand(command, candidates, selected, request, ::current)
+                } else if (selected == null && (!snapshot.allDocuments ||
+                        (route == GeneralChatRoute.GENERATE && GeneralChatRequestPolicy.isGeneralExplanation(question)))) {
+                    when (route) {
                         GeneralChatRoute.CHOOSE_DOCUMENT -> if (current()) notice(R.string.chat_choose_document_notice)
                         GeneralChatRoute.USE_DOCUMENT_CONTROLS -> if (current()) notice(R.string.chat_use_controls_notice)
                         GeneralChatRoute.GENERATE -> generateGeneral(question, oldHistory, request, ::current)
                     }
                 } else {
-                    if (GeneralChatRequestPolicy.route(question) == GeneralChatRoute.USE_DOCUMENT_CONTROLS) {
+                    if (route == GeneralChatRoute.USE_DOCUMENT_CONTROLS) {
                         if (current()) notice(R.string.chat_use_controls_notice)
                         return@launch
                     }
+                    pendingEvidence = if (selected == null) snapshot.documents.map { it.id }.toSet() else setOf(selected.id)
                     val documents = if (selected == null) rankDocuments(question, snapshot.documents, ::current) else listOf(selected)
                     val sources = readSources(documents, request, ::current)
                     currentCoroutineContext().ensureActive()
                     if (!current()) return@launch
-                    val generalFallback = selected == null &&
-                        GeneralChatRequestPolicy.route(question) == GeneralChatRoute.GENERATE
+                    val generalFallback = selected == null && route == GeneralChatRoute.GENERATE
                     if (sources.isEmpty() || sources.all { it.source.pages.all { page -> page.text.isBlank() } }) {
                         if (generalFallback) generateGeneral(question, oldHistory, request, ::current)
                         else notice(R.string.chat_document_incomplete)
@@ -278,7 +304,8 @@ class AssistantChatUiModel internal constructor(
                             DocumentChatAnswer.Missing -> notice(R.string.chat_document_missing)
                             DocumentChatAnswer.Clarify -> notice(R.string.chat_document_clarify)
                             DocumentChatAnswer.Incomplete -> notice(R.string.chat_document_incomplete)
-                            DocumentChatAnswer.Unsupported -> answerPassages(question, sources, documents, request, ::current) {
+                            DocumentChatAnswer.Unsupported -> answerPassages(question, sources, documents, request, ::current,
+                                allowParaphrase = selected != null && route == GeneralChatRoute.GENERATE) {
                                 if (generalFallback) generateGeneral(question, oldHistory, request, ::current) else null
                             }
                         }
@@ -299,7 +326,10 @@ class AssistantChatUiModel internal constructor(
             } catch (_: Exception) {
                 if (current()) notice(R.string.chat_request_failed)
             } finally {
-                if (current()) mutableState.update { it.copy(busy = false) }
+                if (current()) {
+                    pendingEvidence = emptySet()
+                    mutableState.update { it.copy(busy = false) }
+                }
             }
         }
     }
@@ -488,20 +518,28 @@ class AssistantChatUiModel internal constructor(
         currentCoroutineContext().ensureActive()
         if (!current()) throw CancellationException("Document scope revoked")
         val byRef = documents.associateBy { it.id to it.revisionId }
-        return withContext(Dispatchers.Default) {
+        val (answers, updates) = withContext(Dispatchers.Default) {
             val extractor = PersonalIdentifierExtractor()
             val validator = EvidenceValidator()
-            sources.flatMap { source ->
+            val kinds = mutableMapOf<Pair<String, String>, Set<IdentifierKind>>()
+            val answers = sources.flatMap { source ->
+                currentCoroutineContext().ensureActive()
                 val key = source.source.ref.documentId.value to source.source.ref.revisionId.value
                 val document = checkNotNull(byRef[key])
                 val candidates = extractor.extract(source.source).candidates
                 check(candidates.all { validator.validate(it.evidence, source.source).isValid })
-                identifierIndex[key] = candidates.map { it.kind }.toSet()
+                kinds[key] = candidates.map { it.kind }.toSet()
                 candidates.filter { it.kind == kind }.map {
                     IdentifierAnswerUi(it.kind, it.rawValue, it.masked, document, it.evidence.pageNumber, it.contextLine)
                 }
             }
+            answers to kinds
         }
+        // The session owns this cache. Never let a late worker repopulate it after lock or OCR.
+        currentCoroutineContext().ensureActive()
+        if (!current()) throw CancellationException("Document scope revoked")
+        identifierIndex.putAll(updates)
+        return answers
     }
 
     private fun descriptors(documents: List<VaultDocument>) = documents.map {
@@ -566,9 +604,12 @@ class AssistantChatUiModel internal constructor(
             for (page in pages.sortedBy { it.pageNumber }.take(50)) {
                 if (remaining == 0) { truncated = true; break }
                 var end = minOf(page.text.length, remaining)
-                if (end < page.text.length && end > 0 && Character.isHighSurrogate(page.text[end - 1])) end--
+                // Avoid treating a truncated value as an exact printed field.
+                if (end < page.text.length) {
+                    end = page.text.lastIndexOfAny(charArrayOf('\r', '\n'), end - 1) + 1
+                    remaining = 0
+                } else remaining -= end
                 retained += PageText(page.pageNumber, page.text.substring(0, end))
-                remaining -= end
                 if (end < page.text.length) truncated = true
             }
             if (retained.isEmpty()) { scopePartial = true; continue }
@@ -586,6 +627,7 @@ class AssistantChatUiModel internal constructor(
     private suspend fun generateGeneral(question: String, oldHistory: List<ChatTurn>, request: AtomicBoolean,
         current: () -> Boolean,
     ) {
+        pendingEvidence = emptySet()
         val prompt = LocalChatPrompt.build(question, oldHistory)
         val result = gateway.generate(prompt, request::get)
         currentCoroutineContext().ensureActive()
@@ -602,10 +644,27 @@ class AssistantChatUiModel internal constructor(
     /** [noPassages] may answer a non-private all-documents question generally; null keeps the notice. */
     private suspend fun answerPassages(question: String, sources: List<DocumentRetrievalSource>,
         documents: List<VaultDocument>, request: AtomicBoolean, current: () -> Boolean,
+        allowParaphrase: Boolean,
         noPassages: suspend () -> Unit? = { null },
     ) {
+        // Skip model loading entirely for exact printed labels. Keep all matching source
+        // references, including competing values, instead of inferring which file is current.
+        val printed = withContext(Dispatchers.Default) { PrintedLineLookup.find(question, sources) }
+        if (!current()) return
+        if (printed != null) {
+            val citations = passageCitations(printed.lines, documents)
+            val answer = buildString {
+                append(context.getString(R.string.chat_printed_matches))
+                printed.lines.forEachIndexed { index, span ->
+                    append("\n[").append(index + 1).append("] ").append(span.quote.trim())
+                }
+                if (printed.partial) append("\n").append(context.getString(R.string.chat_passages_partial))
+            }
+            append(answer, AssistantMessageKind.DOCUMENT, citations)
+            return
+        }
         val retrieved = withContext(Dispatchers.Default) {
-            DocumentPassageRetriever.retrieve(question, sources).also { result ->
+            DocumentPassageRetriever.retrieve(question, sources, allowParaphrase).also { result ->
                 val byRef = sources.associateBy { it.source.ref }
                 check(result.passages.all { span ->
                     byRef[span.ref]?.let { EvidenceValidator().validate(span, it.source).isValid } == true
@@ -697,6 +756,7 @@ class AssistantChatUiModel internal constructor(
 
     private fun revoke() {
         ++epoch
+        pendingEvidence = emptySet()
         token.set(true)
         operation?.cancel(); operation = null
     }

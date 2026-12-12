@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scanner_title">Scan document</string>
+    <string name="scanner_crop_title">Adjust corners</string>
+    <string name="scanner_review_title">Review scan</string>
+    <string name="scanner_allow">Allow camera</string>
+    <string name="scanner_permission_body">Use the back camera to scan pages directly into your vault. Photos stay in memory and never go to your gallery.</string>
+    <string name="scanner_settings">Open app settings</string>
+    <string name="scanner_denied">Camera access is off. Allow it in Permissions or go back to import an existing file.</string>
+    <string name="scanner_private">Save before locking or leaving. Unsaved scans are discarded when the vault locks or the app restarts.</string>
+    <string name="scanner_camera_failed">Couldn’t open the back camera. Check camera access and close any other camera app.</string>
+    <string name="scanner_capture_failed">Couldn’t capture this page. Hold the phone steady and try again.</string>
+    <string name="scanner_capacity">This scan is full. Save your pages and start a new scan.</string>
+    <string name="scanner_shutter">Capture page %1$d</string>
+    <string name="scanner_guide">Fit the whole page in the frame. Tap to focus.</string>
+    <string name="scanner_limits">Up to %1$d pages · %2$d MiB of photos</string>
+    <string name="scanner_crop_hint">Drag the four corners to the edges of the page.</string>
+    <string name="scanner_apply">Apply crop</string>
+    <string name="scanner_full">Full page</string>
+    <string name="scanner_preview_failed">Couldn’t load this preview. Try a wider crop or remove the page and capture it again.</string>
+    <string name="scanner_add">Add page</string>
+    <string name="scanner_move_earlier">Move earlier</string>
+    <string name="scanner_move_later">Move later</string>
+    <string name="scanner_drop">Remove</string>
+    <string name="scanner_drop_title">Remove page %1$d from this scan?</string>
+    <string name="scanner_discard">Discard</string>
+    <string name="scanner_discard_title">Discard this unsaved scan?</string>
+    <string name="scanner_crop">Crop</string>
+    <string name="scanner_rotate">Rotate</string>
+    <string name="scanner_color">Colour</string>
+    <string name="scanner_grey">Greyscale</string>
+    <string name="scanner_bw">B&amp;W</string>
+    <string name="scanner_name">Scan %1$s</string>
+    <string name="scanner_save">Save PDF</string>
+    <string name="scanner_save_title">Save PDF to vault</string>
+    <string name="scanner_saving">Saving encrypted PDF…</string>
+    <string name="scanner_unsaved">Unsaved pages disappear when your vault locks.</string>
+</resources>

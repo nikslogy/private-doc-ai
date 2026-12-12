@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
+    "com.privateassistant.platform.scanner.ScanProcessorInstrumentedTest": 8,
     "com.privateassistant.platform.vault.SqlCipherInstrumentedTest": 3,
     "com.privateassistant.platform.vault.VaultEvidenceMigrationInstrumentedTest": 3,
     "com.privateassistant.platform.vault.StreamingCryptoInstrumentedTest": 4,
